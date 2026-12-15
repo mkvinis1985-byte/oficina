@@ -1,0 +1,64 @@
+name: Traduzir legenda (oficina)
+run-name: "Traduzir ${{ inputs.pasta }} ${{ inputs.langs }} [oficina]"
+# Roda o passo "Traduzir" do traduz.yml do repositório PRIVADO canais-kit (Gemini), aqui num repo público (Actions grátis).
+# O captions.srt vem de <ramo>:<pasta>/captions.srt do canais-kit e as traduções voltam para <ramo>:<pasta>/legendas/.
+# Use um ramo leve (ex.: trad-am), nunca midia-saida/am-finais. 1 idioma por disparo em vídeos longos.
+on:
+  workflow_dispatch:
+    inputs:
+      ramo: { required: true, default: "trad-am" }
+      pasta: { required: true }
+      langs: { required: true, default: "pt-BR" }
+      tema: { required: false, default: "a Polish true-crime documentary" }
+permissions: { contents: read }
+concurrency: { group: "traduz-${{ inputs.ramo }}-${{ inputs.langs }}", cancel-in-progress: false }
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults: { run: { shell: bash } }
+    steps:
+      - env: { B: "${{ inputs.ramo }}", P: "${{ inputs.pasta }}", L: "${{ inputs.langs }}" }
+        run: |
+          for v in "$B" "$P" "$L"; do [[ "$v" =~ ^[A-Za-z0-9_.,/-]+$ && "$v" != *..* ]] || { echo "::error::valor inválido"; exit 1; }; done
+      - uses: actions/checkout@v4
+        with: { path: _oficina }
+      - uses: actions/checkout@v4
+        with:
+          repository: mkvinis1985-byte/canais-kit
+          token: "${{ secrets.KIT_TOKEN }}"
+          path: wf
+          sparse-checkout: .github/workflows/traduz.yml
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@v4
+        with:
+          repository: mkvinis1985-byte/canais-kit
+          token: "${{ secrets.KIT_TOKEN }}"
+          ref: "${{ inputs.ramo }}"
+          path: kit
+          sparse-checkout: "${{ inputs.pasta }}"
+          sparse-checkout-cone-mode: false
+      - run: pip install -q pyyaml
+      - name: Montar o passo a partir do traduz.yml privado
+        env: { SUB_PASTA: "${{ inputs.pasta }}", SUB_RAMO: "${{ inputs.ramo }}", SUB_REPO: "mkvinis1985-byte/canais-kit" }
+        run: python3 _oficina/scripts/passo.py wf/.github/workflows/traduz.yml t "Traduzir" > /tmp/traduzir.sh
+      - name: Traduzir
+        working-directory: kit
+        env:
+          K1: "${{ secrets.GEMINI_API_KEY_FF }}"
+          K2: "${{ secrets.GEMINI_API_KEY_FF2 }}"
+          K3: "${{ secrets.GEMINI_API_KEY_IQ }}"
+          P: "${{ inputs.pasta }}"
+          L: "${{ inputs.langs }}"
+          TEMA: "${{ inputs.tema }}"
+        run: bash /tmp/traduzir.sh
+      - name: Publicar no ramo do privado
+        working-directory: kit
+        env: { P: "${{ inputs.pasta }}", B: "${{ inputs.ramo }}" }
+        run: |
+          git config user.name midia-bot; git config user.email midia-bot@users.noreply.github.com
+          for i in 1 2 3 4 5; do
+            git fetch -q --depth 1 origin "+$B:refs/remotes/origin/$B" && git checkout -q -B "$B" "origin/$B"
+            mkdir -p "$P/legendas" && cp /tmp/out/*.srt "$P/legendas/" && git add "$P/legendas" && git commit -qm "legendas: $P ($(ls /tmp/out | tr '\n' ' '))" && git push -q origin "$B" && break
+            sleep $((RANDOM % 15 + 5))
+          done
