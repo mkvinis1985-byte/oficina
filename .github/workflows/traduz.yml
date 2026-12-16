@@ -1,28 +1,30 @@
 name: Traduzir legenda (oficina)
-run-name: "Traduzir ${{ inputs.pasta }} ${{ inputs.langs }} [oficina]"
+run-name: "Traduzir ${{ inputs.id || 'pedido' }} [oficina]"
 # Roda o passo "Traduzir" do traduz.yml do repositório PRIVADO canais-kit (Gemini), aqui num repo público (Actions grátis).
 # O captions.srt vem de <ramo>:<pasta>/captions.srt do canais-kit e as traduções voltam para <ramo>:<pasta>/legendas/.
-# Use um ramo leve (ex.: trad-am), nunca midia-saida/am-finais. 1 idioma por disparo em vídeos longos.
+# Use um ramo leve só de legendas, nunca o de mídia/finais. 1 idioma por disparo em vídeos longos.
 on:
   workflow_dispatch:
     inputs:
-      ramo: { required: true, default: "trad-am" }
-      pasta: { required: true }
-      langs: { required: true, default: "pt-BR" }
-      tema: { required: false, default: "a Polish true-crime documentary" }
+      id: { description: "id do pedido (ramo, pasta, idiomas e tema ficam no privado)", required: false, default: "" }
+      ramo: { description: "(forma antiga)", required: false, default: "" }
+      pasta: { description: "(forma antiga)", required: false, default: "" }
+      langs: { description: "(forma antiga)", required: false, default: "" }
+      tema: { description: "(forma antiga)", required: false, default: "" }
 permissions: { contents: read }
-concurrency: { group: "traduz-${{ inputs.ramo }}-${{ inputs.langs }}", cancel-in-progress: false }
+concurrency: { group: "traduz-${{ inputs.id || github.run_id }}", cancel-in-progress: false }
 jobs:
   t:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     defaults: { run: { shell: bash } }
     steps:
-      - env: { B: "${{ inputs.ramo }}", P: "${{ inputs.pasta }}", L: "${{ inputs.langs }}" }
-        run: |
-          for v in "$B" "$P" "$L"; do [[ "$v" =~ ^[A-Za-z0-9_.,/-]+$ && "$v" != *..* ]] || { echo "::error::valor inválido"; exit 1; }; done
       - uses: actions/checkout@v4
         with: { path: _oficina }
+      - name: Ler o pedido (valores mascarados)
+        id: p
+        env: { ID: "${{ inputs.id }}", T: "${{ secrets.KIT_TOKEN }}", PRIV: "mkvinis1985-byte/canais-kit", REQ: "ramo,pasta,langs", IN_RAMO: "${{ inputs.ramo }}", IN_PASTA: "${{ inputs.pasta }}", IN_LANGS: "${{ inputs.langs }}", IN_TEMA: "${{ inputs.tema }}", DEF_LANGS: "pt-BR", DEF_TEMA: "a true-crime documentary" }
+        run: python3 _oficina/scripts/pedido.py
       - uses: actions/checkout@v4
         with:
           repository: mkvinis1985-byte/canais-kit
@@ -34,13 +36,13 @@ jobs:
         with:
           repository: mkvinis1985-byte/canais-kit
           token: "${{ secrets.KIT_TOKEN }}"
-          ref: "${{ inputs.ramo }}"
+          ref: "${{ steps.p.outputs.ramo }}"
           path: kit
-          sparse-checkout: "${{ inputs.pasta }}"
+          sparse-checkout: "${{ steps.p.outputs.pasta }}"
           sparse-checkout-cone-mode: false
       - run: pip install -q pyyaml
       - name: Montar o passo a partir do traduz.yml privado
-        env: { SUB_PASTA: "${{ inputs.pasta }}", SUB_RAMO: "${{ inputs.ramo }}", SUB_REPO: "mkvinis1985-byte/canais-kit" }
+        env: { SUB_PASTA: "${{ steps.p.outputs.pasta }}", SUB_RAMO: "${{ steps.p.outputs.ramo }}", SUB_REPO: "mkvinis1985-byte/canais-kit" }
         run: python3 _oficina/scripts/passo.py wf/.github/workflows/traduz.yml t "Traduzir" > /tmp/traduzir.sh
       - name: Traduzir
         working-directory: kit
@@ -48,17 +50,17 @@ jobs:
           K1: "${{ secrets.GEMINI_API_KEY_FF }}"
           K2: "${{ secrets.GEMINI_API_KEY_FF2 }}"
           K3: "${{ secrets.GEMINI_API_KEY_IQ }}"
-          P: "${{ inputs.pasta }}"
-          L: "${{ inputs.langs }}"
-          TEMA: "${{ inputs.tema }}"
+          P: "${{ steps.p.outputs.pasta }}"
+          L: "${{ steps.p.outputs.langs }}"
+          TEMA: "${{ steps.p.outputs.tema }}"
         run: bash /tmp/traduzir.sh
       - name: Publicar no ramo do privado
         working-directory: kit
-        env: { P: "${{ inputs.pasta }}", B: "${{ inputs.ramo }}" }
+        env: { P: "${{ steps.p.outputs.pasta }}", B: "${{ steps.p.outputs.ramo }}" }
         run: |
           git config user.name midia-bot; git config user.email midia-bot@users.noreply.github.com
           for i in 1 2 3 4 5; do
             git fetch -q --depth 1 origin "+$B:refs/remotes/origin/$B" && git checkout -q -B "$B" "origin/$B"
-            mkdir -p "$P/legendas" && cp /tmp/out/*.srt "$P/legendas/" && git add "$P/legendas" && git commit -qm "legendas: $P ($(ls /tmp/out | tr '\n' ' '))" && git push -q origin "$B" && break
+            mkdir -p "$P/legendas" && cp /tmp/out/*.srt "$P/legendas/" && git add "$P/legendas" && git commit -qm "legendas" && git push -q origin "$B" && break
             sleep $((RANDOM % 15 + 5))
           done

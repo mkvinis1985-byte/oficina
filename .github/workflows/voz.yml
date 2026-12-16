@@ -1,26 +1,29 @@
 name: Voz (oficina)
-run-name: "Voz ${{ inputs.pasta }} [oficina]"
-# Roda o passo "Gerar voz" do voz.yml do repositório PRIVADO canais-kit, aqui num repo público (Actions grátis).
-# Aqui não há conteúdo: o texto vem do privado e o áudio volta para o privado (branch voz-saida).
-# O log completo NÃO aparece aqui (repo público): vai para <pasta>/voz/log_oficina.txt na voz-saida do privado.
+run-name: "Voz ${{ inputs.id || 'pedido' }} [oficina]"
+# Roda o passo "Gerar voz" do voz.yml do repositório PRIVADO, aqui num repo público (Actions grátis).
+# Aqui não há conteúdo: o pedido (pasta, chave) e o texto vêm do privado e o áudio volta para lá.
+# Disparo: só "id" (pedido gravado no privado pelo script de disparo). Pasta/chave diretos = forma antiga, ainda aceita.
+# O log público tem só linhas de resumo, com os caminhos mascarados; o log completo fica no privado.
 on:
   workflow_dispatch:
     inputs:
-      pasta: { description: "pasta com tts.json no canais-kit (ex.: am/ep41/voz1)", required: true }
-      chave: { description: "chave do canal (pl, am, ff, ...) — mesma regra do voz.yml do canais-kit", required: false, default: "gratis" }
+      id: { description: "id do pedido", required: false, default: "" }
+      pasta: { description: "(forma antiga)", required: false, default: "" }
+      chave: { description: "(forma antiga)", required: false, default: "" }
 permissions: { contents: read }
-concurrency: { group: "voz-${{ inputs.pasta }}", cancel-in-progress: false }
+concurrency: { group: "voz-${{ inputs.id || github.run_id }}", cancel-in-progress: false }
 jobs:
   voz:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     defaults: { run: { shell: bash } }
     steps:
-      - name: Conferir a pasta pedida
-        env: { P: "${{ inputs.pasta }}" }
-        run: '[[ "$P" =~ ^[A-Za-z0-9_./-]+$ && "$P" != *..* ]] || { echo "::error::pasta inválida"; exit 1; }'
       - uses: actions/checkout@v4
         with: { path: _oficina }
+      - name: Ler o pedido (valores mascarados)
+        id: p
+        env: { ID: "${{ inputs.id }}", T: "${{ secrets.KIT_TOKEN }}", PRIV: "mkvinis1985-byte/canais-kit", REQ: "pasta", IN_PASTA: "${{ inputs.pasta }}", IN_CHAVE: "${{ inputs.chave }}", DEF_CHAVE: "gratis" }
+        run: python3 _oficina/scripts/pedido.py
       - uses: actions/checkout@v4
         with:
           repository: mkvinis1985-byte/canais-kit
@@ -32,12 +35,12 @@ jobs:
             /compartilhado/
             /be/scs/gem/
             /iq/scs/gem/
-            /${{ inputs.pasta }}/
+            /${{ steps.p.outputs.pasta }}/
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - run: pip install -q pyyaml soundfile numpy num2words faster-whisper || pip install -q pyyaml soundfile numpy num2words
       - name: Montar os passos a partir do voz.yml privado
-        env: { SUB_PASTA: "${{ inputs.pasta }}", SUB_REPO: "mkvinis1985-byte/canais-kit" }
+        env: { SUB_PASTA: "${{ steps.p.outputs.pasta }}", SUB_REPO: "mkvinis1985-byte/canais-kit" }
         run: |
           python3 _oficina/scripts/passo.py kit/.github/workflows/voz.yml voz "Gerar voz" > /tmp/gerar.sh
           python3 _oficina/scripts/passo.py kit/.github/workflows/voz.yml voz "Publicar na branch" > /tmp/publicar.sh
@@ -45,54 +48,25 @@ jobs:
       - name: Gerar voz (log completo só no repositório privado)
         working-directory: kit
         env:
-          GEMINI_API_KEY: "${{ secrets.GEMINI_API_KEY }}"
-          CHAVE_USADA: "${{ inputs.chave || 'gratis' }}"
+          CHAVE_USADA: "${{ steps.p.outputs.chave }}"
           GH_TOKEN: "${{ secrets.KIT_TOKEN }}"
           MAQUINA: "ubuntu-latest"
-          K_BE: "${{ secrets.GEMINI_API_KEY }}"
-          K_PAGA: "${{ secrets.GEMINI_API_KEY_PAGA }}"
-          K_FF: "${{ secrets.GEMINI_API_KEY_FF }}"
-          K_FF2: "${{ secrets.GEMINI_API_KEY_FF2 }}"
-          K_IQ: "${{ secrets.GEMINI_API_KEY_IQ }}"
-          K_PTR: "${{ secrets.GEMINI_API_KEY_PTR }}"
-          K_WIF2: "${{ secrets.GEMINI_API_KEY_WIF2 }}"
-          K_WIF3: "${{ secrets.GEMINI_API_KEY_WIF3 }}"
-          K_WIF: "${{ secrets.GEMINI_API_KEY_WIF }}"
-          K_PL: "${{ secrets.GEMINI_API_KEY_PL }}"
-          K_PL2: "${{ secrets.GEMINI_API_KEY_PL2 }}"
-          K_SCS: "${{ secrets.GEMINI_API_KEY_SCS }}"
-          K_SCS2: "${{ secrets.GEMINI_API_KEY_SCS2 }}"
-          K_LT: "${{ secrets.GEMINI_API_KEY_LT }}"
-          K_LT2: "${{ secrets.GEMINI_API_KEY_LT2 }}"
-          K_LT3: "${{ secrets.GEMINI_API_KEY_LT3 }}"
-          K_LT4: "${{ secrets.GEMINI_API_KEY_LT4 }}"
-          K_LT5: "${{ secrets.GEMINI_API_KEY_LT5 }}"
-          K_LT6: "${{ secrets.GEMINI_API_KEY_LT6 }}"
-          K_LT7: "${{ secrets.GEMINI_API_KEY_LT7 }}"
-          K_LT8: "${{ secrets.GEMINI_API_KEY_LT8 }}"
-          K_AM: "${{ secrets.GEMINI_API_KEY_AM }}"
-          K_AM2: "${{ secrets.GEMINI_API_KEY_AM2 }}"
-          K_AEE: "${{ secrets.GEMINI_API_KEY_AEE }}"
-          K_FF3: "${{ secrets.GEMINI_API_KEY_FF3 }}"
-          K_FF4: "${{ secrets.GEMINI_API_KEY_FF4 }}"
-          K_IQ2: "${{ secrets.GEMINI_API_KEY_IQ2 }}"
-          K_BE2: "${{ secrets.GEMINI_API_KEY_BE2 }}"
-          K_BE3: "${{ secrets.GEMINI_API_KEY_BE3 }}"
-          K_PTR2: "${{ secrets.GEMINI_API_KEY_PTR2 }}"
-          K_WIF4: "${{ secrets.GEMINI_API_KEY_WIF4 }}"
-          K_EXTRA1: "${{ secrets.GEMINI_API_KEY_EXTRA1 }}"
-          K_EXTRA2: "${{ secrets.GEMINI_API_KEY_EXTRA2 }}"
-          K_EXTRA3: "${{ secrets.GEMINI_API_KEY_EXTRA3 }}"
-          K_EXTRA4: "${{ secrets.GEMINI_API_KEY_EXTRA4 }}"
-          K_EXTRA5: "${{ secrets.GEMINI_API_KEY_EXTRA5 }}"
-          K_EXTRA6: "${{ secrets.GEMINI_API_KEY_EXTRA6 }}"
-          K_EXTRA7: "${{ secrets.GEMINI_API_KEY_EXTRA7 }}"
-          K_EXTRA8: "${{ secrets.GEMINI_API_KEY_EXTRA8 }}"
+          KS: "${{ secrets.COFRE }}"
         run: |
           set -o pipefail
+          # chaves: segredo único COFRE (JSON nome→valor, gravado pelo cofre do privado) -> K_<X>; nenhum nome de chave neste repo
+          eval "$(python3 -c 'import json,os,shlex
+          s=json.loads(os.environ["KS"])
+          for k,v in s.items():
+              if k.startswith("GEMINI_API_KEY") and v:
+                  suf=k[len("GEMINI_API_KEY"):].lstrip("_") or "BE"
+                  print("export K_%s=%s" % (suf, shlex.quote(v)))
+                  if suf=="BE": print("export GEMINI_API_KEY=%s" % shlex.quote(v))')"
+          unset KS
           bash /tmp/gerar.sh > /tmp/voz.log 2>&1; RC=$?
           # só linhas de resumo (sem texto da narração) aparecem no log público
-          grep -E "^(chave inicial|MODO LOTE|RESUMO CONFERÊNCIA|COTA DO DIA|TEMPO:|falhou bloco|ERRO|AVISO)" /tmp/voz.log | cut -c1-300 || true
+          # sem nomes de chave/canal: só contagens e avisos genéricos
+          grep -E "^(MODO LOTE|RESUMO CONFERÊNCIA|COTA DO DIA|TEMPO:|falhou bloco|ERRO|AVISO VOZ_COTA)" /tmp/voz.log | sed -E 's/(em|chave|canal) [A-Za-z0-9_]+/\1 [*]/g' | cut -c1-300 || true
           echo "código de saída: $RC"; exit $RC
       - name: Rede de segurança (áudio CIFRADO, 1 dia; senha = o KIT_TOKEN)
         if: always()

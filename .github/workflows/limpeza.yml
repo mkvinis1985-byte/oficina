@@ -1,7 +1,8 @@
 name: Limpeza
 run-name: "Limpeza [oficina]"
 # Repo público: não deixar logs nem artefatos de execuções antigas à vista.
-# Apaga por inteiro (log + artefato + título) as execuções TERMINADAS há mais de 20 h. As que estão a correr ficam.
+# Execução que terminou BEM: apagada logo (log + artefato + título), o resultado já está no privado.
+# As que falharam ficam até ~20 h (para ver o erro / baixar o artefato cifrado) e depois são apagadas. As que estão a correr ficam.
 on:
   schedule: [{ cron: "17 */6 * * *" }]
   workflow_run:
@@ -17,6 +18,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: Apagar já a execução que terminou bem
+        if: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' }}
+        env: { GH_TOKEN: "${{ github.token }}", R: "${{ github.repository }}", ID: "${{ github.event.workflow_run.id }}" }
+        run: gh api -X DELETE "repos/$R/actions/runs/$ID" >/dev/null && echo "apagada 1 execução (terminou bem)" || echo "não apagou (tenta de novo na varredura)"
       - env: { GH_TOKEN: "${{ github.token }}", H: "${{ inputs.horas || '20' }}", R: "${{ github.repository }}", EU: "${{ github.run_id }}" }
         run: |
           [[ "$H" =~ ^[0-9]+$ ]] || H=20

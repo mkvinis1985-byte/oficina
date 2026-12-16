@@ -1,15 +1,16 @@
 name: Alinhar (oficina)
-run-name: "Alinhar ${{ inputs.arquivo }} [oficina]"
+run-name: "Alinhar ${{ inputs.id || 'pedido' }} [oficina]"
 # Roda os passos do alinha.yml do repositório PRIVADO canais-kit (faster-whisper, tempos por palavra), aqui num repo público
 # (Actions grátis, máquina de 4 núcleos). O áudio vem do ramo privado e o .words.json volta para o mesmo ramo.
 # Lote: "arquivo" aceita vários caminhos separados por espaço, ; ou quebra de linha (1 disparo para todos).
 on:
   workflow_dispatch:
     inputs:
-      ramo: { required: true, default: "voz-saida" }
-      arquivo: { required: true }
-      modelo: { required: false, default: "small.en" }
-      idioma: { required: false, default: "en" }
+      id: { description: "id do pedido (ramo, arquivos, modelo e idioma ficam no privado)", required: false, default: "" }
+      ramo: { description: "(forma antiga)", required: false, default: "" }
+      arquivo: { description: "(forma antiga)", required: false, default: "" }
+      modelo: { description: "(forma antiga)", required: false, default: "" }
+      idioma: { description: "(forma antiga)", required: false, default: "" }
 permissions: { contents: read }
 jobs:
   a:
@@ -17,13 +18,12 @@ jobs:
     timeout-minutes: 60
     defaults: { run: { shell: bash } }
     steps:
-      - id: lista
-        env: { F: "${{ inputs.arquivo }}", B: "${{ inputs.ramo }}", M: "${{ inputs.modelo }}", L: "${{ inputs.idioma }}" }
-        run: |
-          for v in "$B" "$M" "$L" $(echo "$F" | tr ';' ' '); do [[ "$v" =~ ^[A-Za-z0-9_./-]*$ && "$v" != *..* ]] || { echo "::error::valor inválido"; exit 1; }; done
-          { echo 'l<<FIM'; echo "$F" | tr ';' ' ' | tr -s ' \n' '\n' | sed '/^$/d'; echo FIM; } >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with: { path: _oficina }
+      - name: Ler o pedido (valores mascarados)
+        id: p
+        env: { ID: "${{ inputs.id }}", T: "${{ secrets.KIT_TOKEN }}", PRIV: "mkvinis1985-byte/canais-kit", REQ: "ramo,arquivo", IN_RAMO: "${{ inputs.ramo }}", IN_ARQUIVO: "${{ inputs.arquivo }}", IN_MODELO: "${{ inputs.modelo }}", IN_IDIOMA: "${{ inputs.idioma }}", DEF_RAMO: "voz-saida", DEF_MODELO: "small.en", DEF_IDIOMA: "en" }
+        run: python3 _oficina/scripts/pedido.py
       - uses: actions/checkout@v4
         with:
           repository: mkvinis1985-byte/canais-kit
@@ -35,21 +35,21 @@ jobs:
         with:
           repository: mkvinis1985-byte/canais-kit
           token: "${{ secrets.KIT_TOKEN }}"
-          ref: "${{ inputs.ramo }}"
+          ref: "${{ steps.p.outputs.ramo }}"
           path: kit
-          sparse-checkout: "${{ steps.lista.outputs.l }}"
+          sparse-checkout: "${{ steps.p.outputs.lista }}"
           sparse-checkout-cone-mode: false
       - run: pip install -q pyyaml faster-whisper soundfile
       - name: Montar os passos a partir do alinha.yml privado
-        env: { SUB_RAMO: "${{ inputs.ramo }}", SUB_REPO: "mkvinis1985-byte/canais-kit" }
+        env: { SUB_RAMO: "${{ steps.p.outputs.ramo }}", SUB_REPO: "mkvinis1985-byte/canais-kit" }
         run: |
           python3 _oficina/scripts/passo.py wf/.github/workflows/alinha.yml a "Transcrever" > /tmp/transcrever.sh
           python3 _oficina/scripts/passo.py wf/.github/workflows/alinha.yml a "Publicar" > /tmp/publicar.sh
       - name: Transcrever com tempos
         working-directory: kit
-        env: { F: "${{ inputs.arquivo }}", M: "${{ inputs.modelo }}", L: "${{ inputs.idioma }}" }
+        env: { F: "${{ steps.p.outputs.arquivo }}", M: "${{ steps.p.outputs.modelo }}", L: "${{ steps.p.outputs.idioma }}" }
         run: bash /tmp/transcrever.sh
       - name: Publicar no ramo do privado
         working-directory: kit
-        env: { F: "${{ inputs.arquivo }}" }
+        env: { F: "${{ steps.p.outputs.arquivo }}" }
         run: bash /tmp/publicar.sh
