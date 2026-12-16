@@ -1,0 +1,46 @@
+name: Música (oficina)
+run-name: "Música ${{ inputs.pasta }} [oficina]"
+# Roda os passos "Gerar" e "Publicar" do musica.yml do repositório PRIVADO canais-kit (Lyria), aqui num repo público (Actions grátis).
+# <pasta>/musica.json vem do main do privado; as trilhas vão para a midia-saida do privado.
+on:
+  workflow_dispatch:
+    inputs:
+      pasta: { description: "pasta com musica.json no canais-kit", required: true }
+permissions: { contents: read }
+jobs:
+  m:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults: { run: { shell: bash } }
+    steps:
+      - env: { P: "${{ inputs.pasta }}" }
+        run: '[[ "$P" =~ ^[A-Za-z0-9_./-]+$ && "$P" != *..* ]] || { echo "::error::pasta inválida"; exit 1; }'
+      - uses: actions/checkout@v4
+        with: { path: _oficina }
+      - uses: actions/checkout@v4
+        with:
+          repository: mkvinis1985-byte/canais-kit
+          token: "${{ secrets.KIT_TOKEN }}"
+          path: kit
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/workflows/musica.yml
+            /scripts/conferir_publicado.sh
+            /${{ inputs.pasta }}/
+      - run: pip install -q pyyaml
+      - name: Montar os passos a partir do musica.yml privado
+        env: { SUB_PASTA: "${{ inputs.pasta }}", SUB_REPO: "mkvinis1985-byte/canais-kit" }
+        run: |
+          python3 _oficina/scripts/passo.py kit/.github/workflows/musica.yml m "Gerar" > /tmp/gerar.sh
+          python3 _oficina/scripts/passo.py kit/.github/workflows/musica.yml m "Publicar" > /tmp/publicar.sh
+      - name: Gerar
+        working-directory: kit
+        env:
+          K1: "${{ secrets.GEMINI_API_KEY_IQ }}"
+          K2: "${{ secrets.GEMINI_API_KEY }}"
+          KS: "${{ toJSON(secrets) }}"
+          PASTA: "${{ inputs.pasta }}"
+        run: bash /tmp/gerar.sh
+      - name: Publicar na midia-saida do privado
+        working-directory: kit
+        run: bash /tmp/publicar.sh
