@@ -65,4 +65,6 @@ jobs:
           PY
       - name: Publicar
         env: { T: "${{ secrets.KIT_TOKEN }}", P: "${{ steps.p.outputs.pasta }}" }
-        run: mkdir -p "/tmp/pub/$P" && cp /tmp/out/* "/tmp/pub/$P/" && bash _oficina/scripts/publicar.sh midia-saida /tmp/pub "$P"
+        run: |
+          [ -n "$(ls /tmp/out 2>/dev/null)" ] || { echo "::error::nenhuma transcrição (áudio não baixou)"; exit 1; }
+          mkdir -p "/tmp/pub/$P" && cp /tmp/out/* "/tmp/pub/$P/" && bash _oficina/scripts/publicar.sh midia-saida /tmp/pub "$P"
