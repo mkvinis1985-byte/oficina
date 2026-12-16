@@ -1,12 +1,13 @@
 name: Mídia (oficina)
-run-name: "Mídia ${{ inputs.pasta }} [oficina]"
+run-name: "Mídia ${{ inputs.id || 'pedido' }} [oficina]"
 # Roda os passos "Baixar" e "Publicar" do midia.yml do repositório PRIVADO canais-kit, aqui num repo público (Actions grátis).
 # <pasta>/baixar.txt (nome|URL) vem do main do privado; os arquivos vão para a midia-saida do privado.
 # O log público mostra só a contagem (os nomes/URLs ficam fora do log).
 on:
   workflow_dispatch:
     inputs:
-      pasta: { description: "pasta com baixar.txt no canais-kit", required: true }
+      id: { description: "id do pedido (a pasta fica no privado)", required: false, default: "" }
+      pasta: { description: "(forma antiga) pasta com baixar.txt no canais-kit", required: false, default: "" }
 permissions: { contents: read }
 jobs:
   m:
@@ -14,10 +15,12 @@ jobs:
     timeout-minutes: 30
     defaults: { run: { shell: bash } }
     steps:
-      - env: { P: "${{ inputs.pasta }}" }
-        run: '[[ "$P" =~ ^[A-Za-z0-9_./-]+$ && "$P" != *..* ]] || { echo "::error::pasta inválida"; exit 1; }'
       - uses: actions/checkout@v4
         with: { path: _oficina }
+      - name: Ler o pedido (valores mascarados)
+        id: p
+        env: { ID: "${{ inputs.id }}", T: "${{ secrets.KIT_TOKEN }}", PRIV: "mkvinis1985-byte/canais-kit", REQ: "pasta", IN_PASTA: "${{ inputs.pasta }}" }
+        run: python3 _oficina/scripts/pedido.py
       - uses: actions/checkout@v4
         with:
           repository: mkvinis1985-byte/canais-kit
@@ -26,10 +29,10 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /.github/workflows/midia.yml
-            /${{ inputs.pasta }}/
+            /${{ steps.p.outputs.pasta }}/
       - run: pip install -q pyyaml
       - name: Montar os passos a partir do midia.yml privado
-        env: { SUB_PASTA: "${{ inputs.pasta }}", SUB_REPO: "mkvinis1985-byte/canais-kit" }
+        env: { SUB_PASTA: "${{ steps.p.outputs.pasta }}", SUB_REPO: "mkvinis1985-byte/canais-kit" }
         run: |
           python3 _oficina/scripts/passo.py kit/.github/workflows/midia.yml m "Baixar" > /tmp/baixar.sh
           python3 _oficina/scripts/passo.py kit/.github/workflows/midia.yml m "Publicar" > /tmp/publicar.sh
