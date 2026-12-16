@@ -6,8 +6,9 @@ Sem id (forma antiga): usa os inputs recebidos (também mascarados daqui para a 
 Env: ID, PRIV (dono/repo privado), T (token, só leitura do pedido), RAMO_PED, DEF_* (padrões), IN_* (inputs antigos)."""
 import base64, json, os, re, sys, urllib.request
 
-CAMPOS = ['pasta', 'ramo', 'arquivo', 'modelo', 'idioma', 'langs', 'tema', 'chave']
-OK = {'tema': r'[A-Za-z0-9 ,.()\-]*', 'arquivo': r'[A-Za-z0-9_./;\- \n]*'}
+CAMPOS = ['pasta', 'ramo', 'arquivo', 'modelo', 'idioma', 'langs', 'tema', 'chave', 'nome', 'urls', 'ua']
+OK = {'tema': r'[A-Za-z0-9 ,.()\-]*', 'arquivo': r'[A-Za-z0-9_./;\- \n]*',
+      'urls': r"[A-Za-z0-9:/?&=%._~+#,;@!$*()\-\s]*", 'ua': r'[A-Za-z0-9 ./;:,()_\-]*'}
 pid = os.environ.get('ID', '').strip()
 if pid:
     if not re.fullmatch(r'[a-f0-9]{8,32}', pid):
@@ -25,18 +26,18 @@ for c in [x for x in os.environ.get('REQ', '').split(',') if x]:
     if not v.get(c):
         sys.exit(f'::error::falta {c} no pedido')
 for c, x in v.items():
-    if not re.fullmatch(OK.get(c, r'[A-Za-z0-9_.,/\-]*'), x) or '..' in x:
+    if not re.fullmatch(OK.get(c, r'[A-Za-z0-9_.,/\-]*'), x) or ('..' in x and c != 'urls'):
         sys.exit(f'::error::valor inválido em {c}')
 # máscara: valor inteiro + começo dos caminhos (ex.: "xx" e "xx/yy" de "xx/yy/zz")
 masc = set()
 for c, x in v.items():
-    if not x or c in ('modelo', 'idioma', 'langs', 'chave'):
+    if not x or c in ('modelo', 'idioma', 'langs', 'chave', 'ua'):
         continue
-    for linha in re.split(r'[;\n ]+', x) if c == 'arquivo' else [x]:
+    for linha in re.split(r'[;\s]+', x) if c in ('arquivo', 'urls') else [x]:
         if not linha:
             continue
         masc.add(linha)
-        if c != 'tema':
+        if c not in ('tema', 'urls'):
             seg = linha.strip('/').split('/')
             for k in (1, 2):
                 if len(seg) > k:

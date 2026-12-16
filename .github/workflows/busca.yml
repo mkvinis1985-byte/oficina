@@ -1,0 +1,51 @@
+name: Busca de mídia (oficina)
+run-name: "Busca ${{ inputs.id || 'pedido' }} [oficina]"
+# Roda os passos "Buscar" e "Publicar" do busca_midia.yml do repositório PRIVADO (acervos livres), aqui num repo público.
+# <pasta>/buscar.txt vem do main do privado; o busca.json vai para a midia-saida do privado. Log público: só a contagem.
+on:
+  workflow_dispatch:
+    inputs:
+      id: { description: "id do pedido (a pasta fica no privado)", required: true }
+permissions: { contents: read }
+jobs:
+  b:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: _oficina }
+      - name: Ler o pedido (valores mascarados)
+        id: p
+        env: { ID: "${{ inputs.id }}", T: "${{ secrets.KIT_TOKEN }}", PRIV: "mkvinis1985-byte/canais-kit", REQ: "pasta" }
+        run: python3 _oficina/scripts/pedido.py
+      - uses: actions/checkout@v4
+        with:
+          repository: mkvinis1985-byte/canais-kit
+          token: "${{ secrets.KIT_TOKEN }}"
+          path: kit
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/workflows/busca_midia.yml
+            /midia/
+            /${{ steps.p.outputs.pasta }}/
+      - run: pip install -q pyyaml
+      - name: Montar os passos a partir do busca_midia.yml privado
+        env: { SUB_PASTA: "${{ steps.p.outputs.pasta }}", SUB_REPO: "mkvinis1985-byte/canais-kit" }
+        run: |
+          python3 _oficina/scripts/passo.py kit/.github/workflows/busca_midia.yml b "Buscar" > /tmp/buscar.sh
+          python3 _oficina/scripts/passo.py kit/.github/workflows/busca_midia.yml b "Publicar" > /tmp/publicar.sh
+      - name: Buscar (log completo fora do log público)
+        working-directory: kit
+        env: { KS: "${{ secrets.COFRE }}" }
+        run: |
+          eval "$(python3 -c 'import json,os,shlex
+          s=json.loads(os.environ["KS"])
+          for k in ("PIXABAY_KEY","UNSPLASH_KEY"):
+              if s.get(k): print("export %s=%s" % (k, shlex.quote(s[k])))')"
+          unset KS
+          bash /tmp/buscar.sh > /tmp/busca.log 2>&1; RC=$?
+          echo "linhas de log: $(wc -l < /tmp/busca.log) · código de saída: $RC"; exit $RC
+      - name: Publicar na midia-saida do privado
+        working-directory: kit
+        run: bash /tmp/publicar.sh > /tmp/pub.log 2>&1 || { echo "falhou ao publicar"; exit 1; }
