@@ -1,0 +1,32 @@
+name: YouTube nicho (oficina)
+run-name: "YTnicho ${{ inputs.id }} [oficina]"
+# Pesquisa de nicho por consultas (API do YouTube, só leitura); script do privado.
+# Pedido no privado (oficina.sh). Log público: só contagens; resultado vai para o ramo analise-saida do privado.
+on:
+  workflow_dispatch:
+    inputs:
+      id: { description: "id do pedido", required: true }
+permissions: { contents: read }
+jobs:
+  j:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: _oficina }
+      - name: Ler o pedido (valores mascarados)
+        id: p
+        env: { ID: "${{ inputs.id }}", T: "${{ secrets.KIT_TOKEN }}", PRIV: "mkvinis1985-byte/canais-kit", REQ: "nome,consultas", DEF_REGIAO: "DE", DEF_IDIOMA: "de", DEF_DEPOIS: "2025-06-01T00:00:00Z" }
+        run: python3 _oficina/scripts/pedido.py
+      - uses: actions/checkout@v4
+        with: { repository: mkvinis1985-byte/canais-kit, token: "${{ secrets.KIT_TOKEN }}", path: kit, sparse-checkout: /compartilhado/youtube_api/, sparse-checkout-cone-mode: false }
+      - name: Pesquisar
+        env: { KS: "${{ secrets.COFRE }}", N: "${{ steps.p.outputs.nome }}", RG: "${{ steps.p.outputs.regiao }}", LG: "${{ steps.p.outputs.idioma }}", D: "${{ steps.p.outputs.depois }}", Q: "${{ steps.p.outputs.consultas }}" }
+        run: |
+          eval "$(python3 _oficina/scripts/cofre.py YOUTUBE_API_KEY)"; unset KS
+          IFS='|' read -ra QS <<< "$Q"
+          python3 kit/compartilhado/youtube_api/yt_nicho.py "out/nicho/$N" "$RG" "$LG" "$D" "${QS[@]}" > /tmp/log.txt 2>&1; RC=$?; tail -1 /tmp/log.txt | cut -c1-80; exit $RC
+      - name: Publicar
+        env: { T: "${{ secrets.KIT_TOKEN }}" }
+        run: bash _oficina/scripts/publicar.sh analise-saida out

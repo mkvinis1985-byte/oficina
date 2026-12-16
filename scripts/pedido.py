@@ -6,9 +6,16 @@ Sem id (forma antiga): usa os inputs recebidos (também mascarados daqui para a 
 Env: ID, PRIV (dono/repo privado), T (token, só leitura do pedido), RAMO_PED, DEF_* (padrões), IN_* (inputs antigos)."""
 import base64, json, os, re, sys, urllib.request
 
-CAMPOS = ['pasta', 'ramo', 'arquivo', 'modelo', 'idioma', 'langs', 'tema', 'chave', 'nome', 'urls', 'ua']
+CAMPOS = ['pasta', 'ramo', 'arquivo', 'modelo', 'idioma', 'langs', 'tema', 'chave', 'nome', 'urls', 'ua',
+          'termos', 'consultas', 'canais', 'depois', 'regiao', 'ordem', 'max', 'ids', 'vid', 'altura']
+# texto livre (buscas): só vai em variáveis de ambiente, nunca em código; mascarado inteiro e por partes
+TEXTO = ('termos', 'consultas', 'canais', 'ids')
 OK = {'tema': r'[A-Za-z0-9 ,.()\-]*', 'arquivo': r'[A-Za-z0-9_./;\- \n]*',
-      'urls': r"[A-Za-z0-9:/?&=%._~+#,;@!$*()\-\s]*", 'ua': r'[A-Za-z0-9 ./;:,()_\-]*'}
+      'urls': r"[A-Za-z0-9:/?&=%._~+#,;@!$*()\-\s]*", 'ua': r'[A-Za-z0-9 ./;:,()_\-]*',
+      'depois': r'[0-9TZ:\-]*', 'regiao': r'[A-Z]{0,2}', 'ordem': r'[a-zA-Z]*', 'max': r'[0-9]*', 'altura': r'[0-9]*',
+      'vid': r'[A-Za-z0-9_\-]*'}
+for _c in TEXTO:
+    OK[_c] = r"[\w \-.,;:|'&()/@#+!?\"]*"
 pid = os.environ.get('ID', '').strip()
 if pid:
     if not re.fullmatch(r'[a-f0-9]{8,32}', pid):
@@ -26,18 +33,19 @@ for c in [x for x in os.environ.get('REQ', '').split(',') if x]:
     if not v.get(c):
         sys.exit(f'::error::falta {c} no pedido')
 for c, x in v.items():
-    if not re.fullmatch(OK.get(c, r'[A-Za-z0-9_.,/\-]*'), x) or ('..' in x and c != 'urls'):
+    if '\n' in x and c not in ('arquivo', 'urls', 'ids') or not re.fullmatch(OK.get(c, r'[A-Za-z0-9_.,/\-]*'), x) or ('..' in x and c not in ('urls',) + TEXTO):
         sys.exit(f'::error::valor inválido em {c}')
 # máscara: valor inteiro + começo dos caminhos (ex.: "xx" e "xx/yy" de "xx/yy/zz")
 masc = set()
 for c, x in v.items():
-    if not x or c in ('modelo', 'idioma', 'langs', 'chave', 'ua'):
+    if not x or c in ('modelo', 'idioma', 'langs', 'chave', 'ua', 'depois', 'regiao', 'ordem', 'max', 'altura'):
         continue
-    for linha in re.split(r'[;\s]+', x) if c in ('arquivo', 'urls') else [x]:
+    partes = re.split(r'[;\s]+', x) if c in ('arquivo', 'urls', 'ids') else ([x] + re.split(r'\s*[;|]\s*', x)) if c in TEXTO else [x]
+    for linha in partes:
         if not linha:
             continue
         masc.add(linha)
-        if c not in ('tema', 'urls'):
+        if c not in ('tema', 'urls') + TEXTO:
             seg = linha.strip('/').split('/')
             for k in (1, 2):
                 if len(seg) > k:

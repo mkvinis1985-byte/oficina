@@ -1,0 +1,67 @@
+name: Referência (oficina)
+run-name: "Referencia ${{ inputs.id }} [oficina]"
+# Baixa um vídeo de referência (720p em partes, áudio, legendas, info, comentários, catálogo do canal) para análise na sessão.
+# Pedido no privado (oficina.sh). Log público: só contagens; resultado vai para o ramo analise-saida do privado.
+on:
+  workflow_dispatch:
+    inputs:
+      id: { description: "id do pedido", required: true }
+permissions: { contents: read }
+jobs:
+  j:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: _oficina }
+      - name: Ler o pedido (valores mascarados)
+        id: p
+        env: { ID: "${{ inputs.id }}", T: "${{ secrets.KIT_TOKEN }}", PRIV: "mkvinis1985-byte/canais-kit", REQ: "nome,vid", DEF_ALTURA: "720" }
+        run: python3 _oficina/scripts/pedido.py
+      - uses: denoland/setup-deno@v2
+        with: { deno-version: v2.x }
+      - name: Baixar
+        env: { KS: "${{ secrets.COFRE }}", N: "${{ steps.p.outputs.nome }}", V: "${{ steps.p.outputs.vid }}", H: "${{ steps.p.outputs.altura }}" }
+        run: |
+          eval "$(python3 _oficina/scripts/cofre.py YT_COOKIES)"; unset KS
+          if [ -n "${YT_COOKIES:-}" ]; then printf '%s\n' "$YT_COOKIES" > /tmp/c.txt; unset YT_COOKIES; fi
+          exec 3>&1 >/tmp/ref.log 2>&1   # log completo fora do log público
+          pip install -q -U "yt-dlp[default]"
+          which ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null)
+          O="out/ref/$N"; mkdir -p "$O"; U="https://www.youtube.com/watch?v=$V"
+          XA='--extractor-args youtube:player_client=default,mweb -4'; [ -s /tmp/c.txt ] && XA="$XA --cookies /tmp/c.txt"
+          yt-dlp $XA -f "bv*[height<=$H][ext=mp4]+ba[ext=m4a]/b[height<=$H]/b" --merge-output-format mp4 \
+            --write-info-json \
+            --write-thumbnail --convert-thumbnails jpg \
+            -o "/tmp/v.%(ext)s" -o "thumbnail:$O/thumb.%(ext)s" -o "infojson:/tmp/v" "$U"
+          sleep 3; yt-dlp $XA --skip-download --write-comments --extractor-args "youtube:max_comments=150,all,0,0;comment_sort=top" -o "infojson:/tmp/cm" --write-info-json "$U" || echo "AVISO: sem comentarios"
+          [ -s /tmp/cm.info.json ] && python3 -c "import json;i=json.load(open('/tmp/cm.info.json'));v=json.load(open('/tmp/v.info.json'));v['comments']=i.get('comments');json.dump(v,open('/tmp/v.info.json','w'))" || true
+          sleep 3; yt-dlp $XA --skip-download --write-subs --write-auto-subs --sub-langs "en,en-orig" --sub-format vtt -o "$O/subs.%(ext)s" "$U" || echo "AVISO: sem legenda"
+          ls -la /tmp
+          python3 - <<'PY'
+          import json,os
+          O=f"out/ref/{os.environ['N']}"; i=json.load(open('/tmp/v.info.json'))
+          keep=['id','title','uploader','channel','channel_id','channel_url','duration','upload_date','timestamp','view_count','like_count','comment_count','chapters','description','tags','categories','channel_follower_count','width','height','fps','vcodec','acodec','abr','language']
+          json.dump({k:i.get(k) for k in keep},open(f'{O}/info.json','w'),ensure_ascii=False,indent=1)
+          c=[{'a':x.get('author'),'t':x.get('text'),'l':x.get('like_count'),'p':x.get('parent')} for x in (i.get('comments') or [])]
+          json.dump(c,open(f'{O}/comentarios.json','w'),ensure_ascii=False,indent=0)
+          open('/tmp/chan','w').write(i.get('channel_url') or '')
+          PY
+          # catálogo do canal (vídeos e Shorts, views)
+          CH=$(cat /tmp/chan)
+          if [ -n "$CH" ]; then
+            yt-dlp $XA --flat-playlist --print "%(id)s|%(view_count)s|%(duration)s|%(title)s" "$CH/videos" > "$O/canal_videos.txt" || true
+            yt-dlp $XA --flat-playlist --print "%(id)s|%(view_count)s|%(title)s" "$CH/shorts" > "$O/canal_shorts.txt" || true
+            yt-dlp $XA --skip-download --playlist-items 0 --print-to-file "%(channel_follower_count)s|%(description)s" "$O/canal_about.txt" "$CH" || true
+          fi
+          # vídeo em partes de 5 min (cópia sem recodificar) + áudio
+          mkdir -p "$O/partes"
+          ffmpeg -loglevel error -y -i /tmp/v.mp4 -c copy -map 0 -f segment -segment_time 300 -reset_timestamps 1 "$O/partes/p%02d.mp4"
+          ffmpeg -loglevel error -y -i /tmp/v.mp4 -vn -ac 1 -b:a 96k "$O/audio.mp3"
+          # se alguma parte passar de 90 MB, recodifica
+          for f in "$O"/partes/*.mp4; do s=$(stat -c%s "$f"); if [ $s -gt 90000000 ]; then ffmpeg -loglevel error -y -i "$f" -c:v libx264 -preset veryfast -crf 28 -c:a copy "$f.tmp.mp4" && mv "$f.tmp.mp4" "$f"; fi; done
+          rm -f /tmp/c.txt; echo "partes: $(ls "$O"/partes | wc -l) · arquivos: $(ls "$O" | wc -l)" >&3
+      - name: Publicar
+        env: { T: "${{ secrets.KIT_TOKEN }}" }
+        run: bash _oficina/scripts/publicar.sh analise-saida out

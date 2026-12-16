@@ -1,0 +1,31 @@
+name: YouTube canais (oficina)
+run-name: "YTcanais ${{ inputs.id }} [oficina]"
+# Perfil e envios de canais (API do YouTube, só leitura); script do privado.
+# Pedido no privado (oficina.sh). Log público: só contagens; resultado vai para o ramo analise-saida do privado.
+on:
+  workflow_dispatch:
+    inputs:
+      id: { description: "id do pedido", required: true }
+permissions: { contents: read }
+jobs:
+  j:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: _oficina }
+      - name: Ler o pedido (valores mascarados)
+        id: p
+        env: { ID: "${{ inputs.id }}", T: "${{ secrets.KIT_TOKEN }}", PRIV: "mkvinis1985-byte/canais-kit", REQ: "nome,canais", DEF_MAX: "150" }
+        run: python3 _oficina/scripts/pedido.py
+      - uses: actions/checkout@v4
+        with: { repository: mkvinis1985-byte/canais-kit, token: "${{ secrets.KIT_TOKEN }}", path: kit, sparse-checkout: /compartilhado/youtube_api/, sparse-checkout-cone-mode: false }
+      - name: Buscar
+        env: { KS: "${{ secrets.COFRE }}", N: "${{ steps.p.outputs.nome }}", M: "${{ steps.p.outputs.max }}", C: "${{ steps.p.outputs.canais }}" }
+        run: |
+          eval "$(python3 _oficina/scripts/cofre.py YOUTUBE_API_KEY)"; unset KS
+          python3 kit/compartilhado/youtube_api/yt_canais.py "out/canais/$N" "$M" $C > /tmp/log.txt 2>&1; RC=$?; tail -1 /tmp/log.txt | cut -c1-80; exit $RC
+      - name: Publicar
+        env: { T: "${{ secrets.KIT_TOKEN }}" }
+        run: bash _oficina/scripts/publicar.sh analise-saida out
