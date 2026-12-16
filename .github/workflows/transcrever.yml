@@ -1,0 +1,68 @@
+name: Transcrever (oficina)
+run-name: "Transcrever ${{ inputs.id }} [oficina]"
+# Áudio de vídeos (ou de um arquivo já baixado, arq:<caminho>@ini-fim) + faster-whisper com tempos.
+# Pedido no privado (oficina.sh). Log público: só contagens; resultado vai para o ramo midia-saida do privado.
+on:
+  workflow_dispatch:
+    inputs:
+      id: { description: "id do pedido", required: true }
+permissions: { contents: read }
+jobs:
+  j:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: _oficina }
+      - name: Ler o pedido (valores mascarados)
+        id: p
+        env: { ID: "${{ inputs.id }}", T: "${{ secrets.KIT_TOKEN }}", PRIV: "mkvinis1985-byte/canais-kit", REQ: "pasta,ids", DEF_MODELO: "base.en", DEF_IDIOMA: "en" }
+        run: python3 _oficina/scripts/pedido.py
+      - uses: denoland/setup-deno@v2
+        with: { deno-version: v2.x }
+      - name: Áudio
+        env: { KS: "${{ secrets.COFRE }}", IDS: "${{ steps.p.outputs.ids }}", T: "${{ secrets.KIT_TOKEN }}" }
+        run: |
+          eval "$(python3 _oficina/scripts/cofre.py YT_COOKIES)"; unset KS
+          if [ -n "${YT_COOKIES:-}" ]; then printf '%s\n' "$YT_COOKIES" > /tmp/c.txt; unset YT_COOKIES; fi
+          pip install -q -U "yt-dlp[default]" faster-whisper soundfile >/dev/null 2>&1
+          which ffmpeg >/dev/null || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null)
+          mkdir -p /tmp/out /tmp/a; XA='--extractor-args youtube:player_client=default,mweb -4'; [ -s /tmp/c.txt ] && XA="$XA --cookies /tmp/c.txt"
+          n=0; ok=0
+          for it in $IDS; do
+            n=$((n+1))
+            if [ "${it#arq:}" != "$it" ]; then
+              r=${it#arq:}; fp=${r%%@*}; v=$(basename "${fp%.*}"); SS=""; [ "$r" != "$fp" ] && { rg=${r#*@}; SS="-ss ${rg%-*} -to ${rg#*-}"; }
+              [ -d /tmp/ms ] || git clone -q --depth 1 --filter=blob:none --sparse --branch midia-saida "https://x-access-token:$T@github.com/mkvinis1985-byte/canais-kit" /tmp/ms 2>/dev/null
+              (cd /tmp/ms && git sparse-checkout add "$(dirname "$fp")" 2>/dev/null)
+              ffmpeg -loglevel error -y $SS -i "/tmp/ms/$fp" -ac 1 -ar 16000 "/tmp/a/$v.wav" 2>/dev/null && ok=$((ok+1)); continue
+            fi
+            v=${it%%@*}; SEC=""; [ "$it" != "$v" ] && SEC="--download-sections *${it#*@}"
+            yt-dlp $XA $SEC -f "ba[abr<=80]/ba/worst" -o "/tmp/a/$v.%(ext)s" "https://www.youtube.com/watch?v=$v" >/dev/null 2>>/tmp/e.txt || true
+            f=$(ls /tmp/a/$v.* 2>/dev/null | head -1); [ -n "$f" ] && ffmpeg -loglevel error -y -i "$f" -ac 1 -ar 16000 "/tmp/a/$v.wav" 2>/dev/null && ok=$((ok+1)) || true
+            sleep 3
+          done
+          rm -f /tmp/c.txt; echo "áudios: $ok de $n (erros do yt-dlp: $(grep -c ERROR /tmp/e.txt 2>/dev/null || echo 0))"
+      - name: Transcrever
+        env: { M: "${{ steps.p.outputs.modelo }}", LG: "${{ steps.p.outputs.idioma }}" }
+        run: |
+          python3 - <<'PY'
+          import os,json,glob
+          from faster_whisper import WhisperModel
+          import soundfile as sf
+          m=WhisperModel(os.environ['M'],device='cpu',compute_type='int8',cpu_threads=4)
+          n=0
+          for f in sorted(glob.glob('/tmp/a/*.wav')):
+              v=os.path.basename(f)[:-4]; a,sr=sf.read(f,dtype='float32')
+              seg,_=m.transcribe(a,word_timestamps=True,beam_size=1,language=os.environ.get('LG') or 'en',vad_filter=True)
+              W=[];L=[]
+              for s in seg:
+                  L.append(f"[{int(s.start//60):02d}:{s.start%60:05.2f}] {s.text.strip()}")
+                  W+=[dict(w=w.word,s=round(w.start,3),e=round(w.end,3)) for w in s.words]
+              open(f'/tmp/out/{v}.txt','w').write('\n'.join(L)); json.dump(W,open(f'/tmp/out/{v}.words.json','w')); n+=1
+          print('transcritos:', n)
+          PY
+      - name: Publicar
+        env: { T: "${{ secrets.KIT_TOKEN }}", P: "${{ steps.p.outputs.pasta }}" }
+        run: mkdir -p "/tmp/pub/$P" && cp /tmp/out/* "/tmp/pub/$P/" && bash _oficina/scripts/publicar.sh midia-saida /tmp/pub "$P"
