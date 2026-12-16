@@ -1,0 +1,30 @@
+name: Limpeza
+run-name: "Limpeza [oficina]"
+# Repo público: não deixar logs nem artefatos de execuções antigas à vista.
+# Apaga por inteiro (log + artefato + título) as execuções TERMINADAS há mais de 20 h. As que estão a correr ficam.
+on:
+  schedule: [{ cron: "17 */6 * * *" }]
+  workflow_run:
+    workflows: ["Voz (oficina)", "Alinhar (oficina)", "Traduzir legenda (oficina)", "Música (oficina)", "Mídia (oficina)"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      horas: { description: "apagar execuções terminadas há mais de N horas", required: false, default: "20" }
+permissions: { actions: write, contents: read }
+concurrency: { group: limpeza, cancel-in-progress: false }
+jobs:
+  limpar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - env: { GH_TOKEN: "${{ github.token }}", H: "${{ inputs.horas || '20' }}", R: "${{ github.repository }}", EU: "${{ github.run_id }}" }
+        run: |
+          [[ "$H" =~ ^[0-9]+$ ]] || H=20
+          LIM=$(date -u -d "-$H hours" +%Y-%m-%dT%H:%M:%SZ); n=0
+          for p in 1 2 3 4 5; do
+            ids=$(gh api "repos/$R/actions/runs?status=completed&per_page=100&page=$p" -q ".workflow_runs[]|select(.updated_at < \"$LIM\")|.id")
+            for id in $ids; do [ "$id" = "$EU" ] && continue; gh api -X DELETE "repos/$R/actions/runs/$id" >/dev/null 2>&1 && n=$((n+1)); done
+          done
+          # artefatos soltos já vencidos ou antigos
+          for a in $(gh api "repos/$R/actions/artifacts?per_page=100" -q ".artifacts[]|select(.created_at < \"$LIM\")|.id"); do gh api -X DELETE "repos/$R/actions/artifacts/$a" >/dev/null 2>&1 || true; done
+          echo "execuções apagadas: $n"
