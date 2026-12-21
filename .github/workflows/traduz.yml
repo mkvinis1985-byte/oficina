@@ -47,7 +47,6 @@ jobs:
       - name: Traduzir
         working-directory: kit
         env:
-          K1: "${{ secrets.GEMINI_API_KEY_FF }}"
           K2: "${{ secrets.GEMINI_API_KEY_FF2 }}"
           K3: "${{ secrets.GEMINI_API_KEY_IQ }}"
           P: "${{ steps.p.outputs.pasta }}"
