@@ -6,7 +6,7 @@ run-name: "Limpeza [oficina]"
 on:
   schedule: [{ cron: "17 */6 * * *" }]
   workflow_run:
-    workflows: ["Voz (oficina)", "Alinhar (oficina)", "Traduzir legenda (oficina)", "Música (oficina)", "Mídia (oficina)", "Busca de mídia (oficina)", "Web (oficina)", "YouTube busca (oficina)", "YouTube canais (oficina)", "YouTube nicho (oficina)", "Transcrever (oficina)", "Referência (oficina)"]
+    workflows: ["Voz (oficina)", "Alinhar (oficina)", "Traduzir legenda (oficina)", "Música (oficina)", "Mídia (oficina)", "Busca de mídia (oficina)", "Web (oficina)", "YouTube busca (oficina)", "YouTube canais (oficina)", "YouTube nicho (oficina)", "Transcrever (oficina)", "Referência (oficina)", "Imagem (oficina)"]
     types: [completed]
   workflow_dispatch:
     inputs:

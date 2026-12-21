@@ -1,0 +1,53 @@
+name: Imagem (oficina)
+run-name: "Imagem ${{ inputs.id }} [oficina]"
+# Gera imagens com o script do main do repositório PRIVADO (trava de gasto e registo ficam lá). O log público só tem contagens.
+on:
+  workflow_dispatch:
+    inputs:
+      id: { description: "id do pedido (a pasta fica no privado)", required: true }
+permissions: { contents: read }
+jobs:
+  g:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: _oficina }
+      - name: Ler o pedido (valores mascarados)
+        id: p
+        env: { ID: "${{ inputs.id }}", T: "${{ secrets.KIT_TOKEN }}", PRIV: "mkvinis1985-byte/canais-kit", REQ: "pasta", DEF_RAMO: "main" }
+        run: python3 _oficina/scripts/pedido.py
+      - name: Baixar o gerador (sempre do main)
+        uses: actions/checkout@v4
+        with:
+          repository: mkvinis1985-byte/canais-kit
+          token: "${{ secrets.KIT_TOKEN }}"
+          ref: main
+          path: kit
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /compartilhado/imagens/
+      - name: Baixar o pedido
+        uses: actions/checkout@v4
+        with:
+          repository: mkvinis1985-byte/canais-kit
+          token: "${{ secrets.KIT_TOKEN }}"
+          ref: "${{ steps.p.outputs.ramo }}"
+          path: dados
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: "/${{ steps.p.outputs.pasta }}/imagens.json"
+      - name: Gerar
+        env:
+          K_IMG: "${{ secrets.COFRE_IMG }}"
+          T: "${{ secrets.KIT_TOKEN }}"
+          PASTA: "${{ steps.p.outputs.pasta }}"
+          PEDIDO: "${{ inputs.id }}"
+        run: python3 kit/compartilhado/imagens/gerar_img.py "dados/$PASTA" "saida/$PASTA/imagens"
+      - name: Publicar na midia-saida do privado
+        if: always()
+        env: { T: "${{ secrets.KIT_TOKEN }}", PASTA: "${{ steps.p.outputs.pasta }}" }
+        run: |
+          [ -n "$PASTA" ] && [ -d "saida/$PASTA/imagens" ] || { echo "nada para publicar"; exit 0; }
+          bash _oficina/scripts/publicar.sh midia-saida saida "$PASTA/imagens"
