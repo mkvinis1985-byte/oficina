@@ -63,9 +63,12 @@ jobs:
           # catálogo do canal (vídeos e Shorts, views)
           CH=$(cat /tmp/chan)
           if [ -n "$CH" ]; then
-            yt-dlp $XA --flat-playlist --print "%(id)s|%(view_count)s|%(duration)s|%(title)s" "$CH/videos" > "$O/canal_videos.txt" || true
+            # com data aproximada (para a mediana a ±90 dias); se o canal não devolver nada assim, lista sem data
+            yt-dlp $XA --extractor-args "youtubetab:approximate_date" --flat-playlist --print "%(id)s|%(view_count)s|%(duration)s|%(upload_date)s|%(title)s" "$CH/videos" > "$O/canal_videos.txt" || true
+            [ -s "$O/canal_videos.txt" ] || yt-dlp $XA --flat-playlist --print "%(id)s|%(view_count)s|%(duration)s|%(title)s" "$CH/videos" > "$O/canal_videos.txt" || true
             yt-dlp $XA --flat-playlist --print "%(id)s|%(view_count)s|%(title)s" "$CH/shorts" > "$O/canal_shorts.txt" || true
-            yt-dlp $XA --skip-download --playlist-items 0 --print-to-file "%(channel_follower_count)s|%(description)s" "$O/canal_about.txt" "$CH" || true
+            # inscritos lidos na página do canal (a leitura pelo vídeo às vezes perde casas)
+            yt-dlp $XA --flat-playlist --playlist-items 1 -J "$CH/videos" 2>/dev/null | python3 -c "import json,sys;j=json.load(sys.stdin);json.dump({k:j.get(k) for k in ('channel','channel_id','channel_follower_count','description')},open(sys.argv[1],'w'),ensure_ascii=False)" "$O/canal_about.json" || true
           fi
           # vídeo em partes de 5 min (cópia sem recodificar) + áudio
           mkdir -p "$O/partes"
