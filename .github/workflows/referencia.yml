@@ -36,10 +36,20 @@ jobs:
             --write-info-json \
             --write-thumbnail --convert-thumbnails jpg \
             -o "/tmp/v.%(ext)s" -o "thumbnail:$O/thumb.%(ext)s" -o "infojson:/tmp/v" "$U"
-          sleep 3; yt-dlp $XA --skip-download --write-comments --extractor-args "youtube:max_comments=150,all,0,0;comment_sort=top" -o "infojson:/tmp/cm" --write-info-json "$U" || echo "AVISO: sem comentarios"
+          # comentários: até 3 tentativas (falha de vez em quando logo depois do download); o erro fica no resultado, não no log público
+          CM=0
+          for k in 1 2 3; do
+            sleep $((k*k*5)); rm -f /tmp/cm.info.json
+            XC="$XA"; [ $k = 3 ] && XC="--extractor-args youtube:player_client=default -4$([ -s /tmp/c.txt ] && echo ' --cookies /tmp/c.txt')"
+            yt-dlp $XC --skip-download --write-comments --extractor-args "youtube:max_comments=150,all,0,0;comment_sort=top" -o "infojson:/tmp/cm" --write-info-json "$U" > /tmp/cm_log.txt 2>&1 || true
+            CM=$(python3 -c "import json;print(len(json.load(open('/tmp/cm.info.json')).get('comments') or []))" 2>/dev/null || echo 0)
+            [ "$CM" -gt 0 ] && break
+            { echo "tentativa $k: 0 comentários"; grep -iE "error|warning" /tmp/cm_log.txt | tail -5; } >> "$O/comentarios_erro.txt"
+          done
+          [ "$CM" -gt 0 ] && rm -f "$O/comentarios_erro.txt"
           [ -s /tmp/cm.info.json ] && python3 -c "import json;i=json.load(open('/tmp/cm.info.json'));v=json.load(open('/tmp/v.info.json'));v['comments']=i.get('comments');json.dump(v,open('/tmp/v.info.json','w'))" || true
           LG=$(python3 -c "import json;print((json.load(open('/tmp/v.info.json')).get('language') or 'en').split('-')[0])" 2>/dev/null || echo en); [ -n "${IDI:-}" ] && LG="$IDI"
-          sleep 3; yt-dlp $XA --skip-download --write-subs --write-auto-subs --sub-langs "$LG,$LG-orig" --sub-format vtt -o "$O/subs.%(ext)s" "$U" || echo "AVISO: sem legenda"
+          sleep 3; yt-dlp $XA --skip-download --write-subs --write-auto-subs --sub-langs "$LG,$LG-orig,.*-orig" --sub-format vtt -o "$O/subs.%(ext)s" "$U" || echo "AVISO: sem legenda"
           ls -la /tmp
           python3 - <<'PY'
           import json,os
@@ -63,7 +73,7 @@ jobs:
           ffmpeg -loglevel error -y -i /tmp/v.mp4 -vn -ac 1 -b:a 96k "$O/audio.mp3"
           # se alguma parte passar de 90 MB, recodifica
           for f in "$O"/partes/*.mp4; do s=$(stat -c%s "$f"); if [ $s -gt 90000000 ]; then ffmpeg -loglevel error -y -i "$f" -c:v libx264 -preset veryfast -crf 28 -c:a copy "$f.tmp.mp4" && mv "$f.tmp.mp4" "$f"; fi; done
-          rm -f /tmp/c.txt; echo "partes: $(ls "$O"/partes | wc -l) · arquivos: $(ls "$O" | wc -l)" >&3
+          rm -f /tmp/c.txt; echo "partes: $(ls "$O"/partes | wc -l) · arquivos: $(ls "$O" | wc -l) · comentários: $CM" >&3
       - name: Ficha (medidas e folhas de quadros; script no privado)
         env: { T: "${{ secrets.KIT_TOKEN }}", N: "${{ steps.p.outputs.nome }}", PT: "${{ steps.p.outputs.partes }}", IDI: "${{ steps.p.outputs.idioma }}" }
         run: |
