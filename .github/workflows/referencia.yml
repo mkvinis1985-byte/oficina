@@ -1,6 +1,7 @@
 name: Referência (oficina)
 run-name: "Referencia ${{ inputs.id }} [oficina]"
-# Baixa um vídeo de referência (720p em partes, áudio, legendas, info, comentários, catálogo do canal) para análise na sessão.
+# Baixa um vídeo de referência (em partes, áudio, legendas, info, comentários, catálogo do canal) e mede a ficha (cortes, tela parada,
+# áudio, folhas de quadros) com o script do privado. Com partes=nao só a ficha é publicada.
 # Pedido no privado (oficina.sh). Log público: só contagens; resultado vai para o ramo analise-saida do privado.
 on:
   workflow_dispatch:
@@ -10,19 +11,19 @@ permissions: { contents: read }
 jobs:
   j:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 50
     defaults: { run: { shell: bash } }
     steps:
       - uses: actions/checkout@v4
         with: { path: _oficina }
       - name: Ler o pedido (valores mascarados)
         id: p
-        env: { ID: "${{ inputs.id }}", T: "${{ secrets.KIT_TOKEN }}", PRIV: "mkvinis1985-byte/canais-kit", REQ: "nome,vid", DEF_ALTURA: "720" }
+        env: { ID: "${{ inputs.id }}", T: "${{ secrets.KIT_TOKEN }}", PRIV: "mkvinis1985-byte/canais-kit", REQ: "nome,vid", DEF_ALTURA: "720", DEF_PARTES: "sim", DEF_IDIOMA: "" }
         run: python3 _oficina/scripts/pedido.py
       - uses: denoland/setup-deno@v2
         with: { deno-version: v2.x }
       - name: Baixar
-        env: { KS: "${{ secrets.COFRE }}", N: "${{ steps.p.outputs.nome }}", V: "${{ steps.p.outputs.vid }}", H: "${{ steps.p.outputs.altura }}" }
+        env: { KS: "${{ secrets.COFRE }}", N: "${{ steps.p.outputs.nome }}", V: "${{ steps.p.outputs.vid }}", H: "${{ steps.p.outputs.altura }}", IDI: "${{ steps.p.outputs.idioma }}" }
         run: |
           eval "$(python3 _oficina/scripts/cofre.py YT_COOKIES)"; unset KS
           if [ -n "${YT_COOKIES:-}" ]; then printf '%s\n' "$YT_COOKIES" > /tmp/c.txt; unset YT_COOKIES; fi
@@ -37,7 +38,8 @@ jobs:
             -o "/tmp/v.%(ext)s" -o "thumbnail:$O/thumb.%(ext)s" -o "infojson:/tmp/v" "$U"
           sleep 3; yt-dlp $XA --skip-download --write-comments --extractor-args "youtube:max_comments=150,all,0,0;comment_sort=top" -o "infojson:/tmp/cm" --write-info-json "$U" || echo "AVISO: sem comentarios"
           [ -s /tmp/cm.info.json ] && python3 -c "import json;i=json.load(open('/tmp/cm.info.json'));v=json.load(open('/tmp/v.info.json'));v['comments']=i.get('comments');json.dump(v,open('/tmp/v.info.json','w'))" || true
-          sleep 3; yt-dlp $XA --skip-download --write-subs --write-auto-subs --sub-langs "en,en-orig" --sub-format vtt -o "$O/subs.%(ext)s" "$U" || echo "AVISO: sem legenda"
+          LG=$(python3 -c "import json;print((json.load(open('/tmp/v.info.json')).get('language') or 'en').split('-')[0])" 2>/dev/null || echo en); [ -n "${IDI:-}" ] && LG="$IDI"
+          sleep 3; yt-dlp $XA --skip-download --write-subs --write-auto-subs --sub-langs "$LG,$LG-orig" --sub-format vtt -o "$O/subs.%(ext)s" "$U" || echo "AVISO: sem legenda"
           ls -la /tmp
           python3 - <<'PY'
           import json,os
@@ -62,6 +64,18 @@ jobs:
           # se alguma parte passar de 90 MB, recodifica
           for f in "$O"/partes/*.mp4; do s=$(stat -c%s "$f"); if [ $s -gt 90000000 ]; then ffmpeg -loglevel error -y -i "$f" -c:v libx264 -preset veryfast -crf 28 -c:a copy "$f.tmp.mp4" && mv "$f.tmp.mp4" "$f"; fi; done
           rm -f /tmp/c.txt; echo "partes: $(ls "$O"/partes | wc -l) · arquivos: $(ls "$O" | wc -l)" >&3
+      - name: Ficha (medidas e folhas de quadros; script no privado)
+        env: { T: "${{ secrets.KIT_TOKEN }}", N: "${{ steps.p.outputs.nome }}", PT: "${{ steps.p.outputs.partes }}", IDI: "${{ steps.p.outputs.idioma }}" }
+        run: |
+          O="out/ref/$N"
+          git clone -q --depth 1 --filter=blob:none --sparse "https://x-access-token:$T@github.com/mkvinis1985-byte/canais-kit" /tmp/kit 2>/dev/null \
+            && (cd /tmp/kit && git sparse-checkout set --no-cone /compartilhado/ref_ficha.py 2>/dev/null) || { echo "ficha: script não encontrado"; exit 0; }
+          pip install -q numpy pillow faster-whisper >/dev/null 2>&1 || true
+          WH=""; ls "$O"/subs*.vtt >/dev/null 2>&1 || WH="--whisper base"
+          if python3 /tmp/kit/compartilhado/ref_ficha.py ficha "$O" $WH ${IDI:+--idioma "$IDI"} > /tmp/ficha.log 2>&1; then
+            echo "ficha: ok · folhas: $(ls "$O"/ficha/folhas 2>/dev/null | wc -l)"
+          else echo "ficha: FALHOU (log em ficha_erro.txt no resultado)"; mkdir -p "$O/ficha"; tail -40 /tmp/ficha.log > "$O/ficha/ficha_erro.txt"; fi
+          if [ "$PT" = "nao" ] && [ -s "$O/ficha/ficha.json" ]; then rm -rf "$O/partes" "$O/audio.mp3"; echo "partes: não publicadas (só a ficha)"; fi
       - name: Publicar
         env: { T: "${{ secrets.KIT_TOKEN }}" }
         run: bash _oficina/scripts/publicar.sh analise-saida out
