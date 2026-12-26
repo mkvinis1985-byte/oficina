@@ -1,0 +1,51 @@
+name: Quadros (oficina)
+run-name: "Quadros ${{ inputs.id || 'pedido' }} [oficina]"
+# Desenha quadros de animação em paralelo. O programa vem do repositório privado (ramo + pasta do pedido): farm.py + req.txt + pub.pem.
+# Cada máquina faz a sua fatia (farm.py <i> <n>). O resultado NÃO vai para o git: sai num artefato cifrado (AES com chave
+# aleatória, fechada com a pub.pem do pedido; só quem fez o pedido abre) e fica 1 dia. Log público: só contagem.
+on:
+  workflow_dispatch:
+    inputs:
+      id: { description: "id do pedido", required: true }
+      fatias: { description: "lista JSON de fatias", required: false, default: "[0,1,2,3,4,5,6,7,8,9,10,11,12,13]" }
+      total: { description: "número total de fatias", required: false, default: "14" }
+permissions: { contents: read }
+concurrency: { group: "quadros-${{ inputs.id }}", cancel-in-progress: false }
+jobs:
+  q:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    strategy: { fail-fast: false, matrix: { i: "${{ fromJSON(inputs.fatias) }}" } }
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: _oficina }
+      - name: Ler o pedido (valores mascarados)
+        id: p
+        env: { ID: "${{ inputs.id }}", T: "${{ secrets.KIT_TOKEN }}", PRIV: "mkvinis1985-byte/canais-kit", REQ: "ramo,pasta" }
+        run: python3 _oficina/scripts/pedido.py
+      - name: Trazer o programa
+        env: { T: "${{ secrets.KIT_TOKEN }}", R: "${{ steps.p.outputs.ramo }}", P: "${{ steps.p.outputs.pasta }}" }
+        run: |
+          git clone -q --depth 1 --filter=blob:none --sparse --branch "$R" "https://x-access-token:$T@github.com/mkvinis1985-byte/canais-kit" kit >/dev/null 2>&1
+          git -C kit sparse-checkout set "$P" >/dev/null 2>&1; mv "kit/$P" prog; rm -rf kit; test -f prog/farm.py && echo "programa ok"
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - name: Instalar
+        run: |
+          (sudo apt-get update -qq; sudo apt-get install -y -qq ffmpeg libxrender1 libxi6 libxkbcommon0 libsm6 libgl1 libegl1 libxfixes3 libxxf86vm1) >/dev/null 2>&1
+          pip install -q -r prog/req.txt >/dev/null 2>&1; echo "instalado"
+      - name: Desenhar
+        working-directory: prog
+        env: { I: "${{ matrix.i }}", N: "${{ inputs.total }}" }
+        run: |
+          mkdir -p saida; python farm.py "$I" "$N" > saida/log_$I.txt 2>&1; c=$?
+          echo "código $c · ficheiros: $(find saida -type f | wc -l)"; exit $c
+      - name: Cifrar
+        if: always()
+        run: |
+          openssl rand -hex 32 > k; tar cf - -C prog saida | openssl enc -aes-256-cbc -pbkdf2 -pass file:k -out s.enc
+          openssl pkeyutl -encrypt -pubin -inkey prog/pub.pem -in k -out k.enc; rm k; tar cf q.tar s.enc k.enc; ls -la q.tar | awk '{print $5}'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "q-${{ matrix.i }}", path: q.tar, retention-days: 1, compression-level: 0, if-no-files-found: ignore }
