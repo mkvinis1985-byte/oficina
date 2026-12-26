@@ -32,7 +32,7 @@ jobs:
           which ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null)
           O="out/ref/$N"; mkdir -p "$O"; U="https://www.youtube.com/watch?v=$V"
           XA='--extractor-args youtube:player_client=default,mweb -4'; [ -s /tmp/c.txt ] && XA="$XA --cookies /tmp/c.txt"
-          yt-dlp $XA -f "bv*[height<=$H][ext=mp4]+ba[ext=m4a]/b[height<=$H]/b" --merge-output-format mp4 \
+          yt-dlp $XA -f "bv*[height<=$H][ext=mp4]+ba[ext=m4a]/b[height<=$H]/b/bv*[height<=$H][ext=mp4]/bv*[ext=mp4]" --merge-output-format mp4 \
             --write-info-json \
             --write-thumbnail --convert-thumbnails jpg \
             -o "/tmp/v.%(ext)s" -o "thumbnail:$O/thumb.%(ext)s" -o "infojson:/tmp/v" "$U"
@@ -73,7 +73,7 @@ jobs:
           # vídeo em partes de 5 min (cópia sem recodificar) + áudio
           mkdir -p "$O/partes"
           ffmpeg -loglevel error -y -i /tmp/v.mp4 -c copy -map 0 -f segment -segment_time 300 -reset_timestamps 1 "$O/partes/p%02d.mp4"
-          ffmpeg -loglevel error -y -i /tmp/v.mp4 -vn -ac 1 -b:a 96k "$O/audio.mp3"
+          ffmpeg -loglevel error -y -i /tmp/v.mp4 -vn -ac 1 -b:a 96k "$O/audio.mp3" || { rm -f "$O/audio.mp3"; echo "AVISO: vídeo sem som" >&3; }
           # se alguma parte passar de 90 MB, recodifica
           for f in "$O"/partes/*.mp4; do s=$(stat -c%s "$f"); if [ $s -gt 90000000 ]; then ffmpeg -loglevel error -y -i "$f" -c:v libx264 -preset veryfast -crf 28 -c:a copy "$f.tmp.mp4" && mv "$f.tmp.mp4" "$f"; fi; done
           rm -f /tmp/c.txt; echo "partes: $(ls "$O"/partes | wc -l) · arquivos: $(ls "$O" | wc -l) · comentários: $CM" >&3
