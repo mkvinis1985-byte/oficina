@@ -26,9 +26,5 @@ jobs:
           for u in $U; do i=$((i+1)); curl -sSL -A "${UA:-Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131 Safari/537.36}" --max-time 40 -o "out/web/$N/$i.html" -w "$i %{http_code} %{size_download} $u\n" "$u" >> "out/web/$N/index.txt" 2>/dev/null || echo "$i ERRO $u" >> "out/web/$N/index.txt"; done
           echo "páginas: $i · ok: $(awk '$2 ~ /^2/' "out/web/$N/index.txt" | wc -l)"
       - name: Publicar no analise-saida do privado
-        env: { T: "${{ secrets.KIT_TOKEN }}" }
-        run: |
-          git clone -q --depth 1 --branch analise-saida "https://x-access-token:$T@github.com/mkvinis1985-byte/canais-kit" s 2>/dev/null
-          cp -r out/* s/; cd s; git config user.name midia-bot; git config user.email midia-bot@users.noreply.github.com
-          git add -A; git commit -qm "web" && for i in 1 2 3; do git push -q origin analise-saida 2>/dev/null && break; git pull -q --rebase origin analise-saida 2>/dev/null; done
-          git log -1 --format=%cd >/dev/null && echo "publicado"
+        env: { T: "${{ secrets.KIT_TOKEN }}", SUB: "web/${{ steps.p.outputs.nome }}" }
+        run: bash _oficina/scripts/publicar.sh analise-saida out "$SUB"
