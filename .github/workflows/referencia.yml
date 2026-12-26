@@ -28,6 +28,7 @@ jobs:
           eval "$(python3 _oficina/scripts/cofre.py YT_COOKIES)"; unset KS
           if [ -n "${YT_COOKIES:-}" ]; then printf '%s\n' "$YT_COOKIES" > /tmp/c.txt; unset YT_COOKIES; fi
           exec 3>&1 >/tmp/ref.log 2>&1   # log completo fora do log público
+          trap 'grep -oE "ERROR: .*" /tmp/ref.log | tail -1 | sed -E "s/\[youtube\] [^:]+: //; s#https?://[^ ]+##g" | cut -c1-160 >&3' ERR   # só o motivo, sem id nem endereço
           pip install -q -U "yt-dlp[default]"
           which ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null)
           O="out/ref/$N"; mkdir -p "$O"; U="https://www.youtube.com/watch?v=$V"
@@ -90,5 +91,5 @@ jobs:
           else echo "ficha: FALHOU (log em ficha_erro.txt no resultado)"; mkdir -p "$O/ficha"; tail -40 /tmp/ficha.log > "$O/ficha/ficha_erro.txt"; fi
           if [ "$PT" = "nao" ] && [ -s "$O/ficha/ficha.json" ]; then rm -rf "$O/partes" "$O/audio.mp3"; echo "partes: não publicadas (só a ficha)"; fi
       - name: Publicar
-        env: { T: "${{ secrets.KIT_TOKEN }}" }
-        run: bash _oficina/scripts/publicar.sh analise-saida out
+        env: { T: "${{ secrets.KIT_TOKEN }}", SUB: "ref/${{ steps.p.outputs.nome }}" }
+        run: bash _oficina/scripts/publicar.sh analise-saida out "$SUB"
